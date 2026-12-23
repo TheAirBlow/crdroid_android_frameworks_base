@@ -1538,7 +1538,10 @@ public class AccessibilityManagerService extends IAccessibilityManager.Stub
             final int callingUid = Binder.getCallingUid();
             String[] clientPackages = mPackageManager.getPackagesForUid(callingUid);
             if (clientPackages != null && clientPackages.length > 0) {
-                if (AxSandboxService.get().isPackageSandboxed(clientPackages[0], resolvedUserId)) {
+                // Only when the user chose to spoof accessibility for this app: the app then
+                // sees accessibility as off and gets no events, so services can't read it.
+                if (AxSandboxService.get().isSpoofSettingEnabled(clientPackages[0],
+                        Settings.Secure.ACCESSIBILITY_ENABLED, resolvedUserId)) {
                     return IntPair.of(0, 0);
                 }
             }

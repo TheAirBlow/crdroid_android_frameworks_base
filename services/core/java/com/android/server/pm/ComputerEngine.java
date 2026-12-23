@@ -528,7 +528,79 @@ public class ComputerEngine implements Computer {
         return true;
     }
 
-    private boolean shouldHideFromCaller(int callingUid, String targetPackage, int targetUserId) {
+    /** Maps isolated and SDK sandbox uids to the app they run for. */
+    private int resolveSandboxCallingUid(int callingUid) {
+        if (Process.isSdkSandboxUid(callingUid)) {
+            return Process.getAppUidForSdkSandboxUid(callingUid);
+        }
+        if (Process.isIsolated(callingUid)) {
+            return getIsolatedOwner(callingUid);
+        }
+        return callingUid;
+    }
+
+    private boolean isSamePackageUid(int callingUid, String packageName) {
+        final PackageStateInternal ps = mSettings.getPackage(packageName);
+        return ps != null && UserHandle.getAppId(callingUid) == ps.getAppId();
+    }
+
+    private static final int HIDDEN_VISIBILITY_NONE = 0;
+    private static final int HIDDEN_VISIBILITY_BY_NAME = 1;
+    private static final int HIDDEN_VISIBILITY_FULL = 2;
+
+    /**
+     * How much of a hidden app a caller sees. Allowlisted packages, such as Play services,
+     * see it everywhere. Other system apps find it by name, so Settings can show its app info,
+     * but not in lists like the share sheet or the app list. User apps don't see it at all.
+     */
+    private int getHiddenAppVisibility(int callingUid, String targetPackage) {
+        callingUid = resolveSandboxCallingUid(callingUid);
+        if (isSamePackageUid(callingUid, targetPackage)) return HIDDEN_VISIBILITY_FULL;
+        final int appId = UserHandle.getAppId(callingUid);
+        if (appId == Process.ROOT_UID) return HIDDEN_VISIBILITY_FULL;
+        if (appId == Process.SYSTEM_UID) {
+            // Settings and Sandbox share the system uid with the system server, so tell them
+            // apart by process. A system uid filter on another app's binder thread is the
+            // system server working on its own behalf.
+            final int binderPid = Binder.getCallingPid();
+            if (UserHandle.getAppId(Binder.getCallingUid()) != Process.SYSTEM_UID
+                    || binderPid == Process.myPid()) {
+                return HIDDEN_VISIBILITY_FULL;
+            }
+            final ActivityManagerInternal ami = getAmInternal();
+            final String processPackage = ami != null ? ami.getPackageNameByPid(binderPid) : null;
+            if (processPackage == null
+                    || AxSandboxService.get().isVisibilityAllowlisted(processPackage)) {
+                return HIDDEN_VISIBILITY_FULL;
+            }
+            return HIDDEN_VISIBILITY_BY_NAME;
+        }
+        if (isCallerVisibilityAllowlisted(appId)) return HIDDEN_VISIBILITY_FULL;
+        return isCallerSystem(callingUid) ? HIDDEN_VISIBILITY_BY_NAME : HIDDEN_VISIBILITY_NONE;
+    }
+
+    private boolean isCallerVisibilityAllowlisted(int appId) {
+        final SettingBase setting = mSettings.getSettingBase(appId);
+        if (setting instanceof PackageSetting) {
+            return AxSandboxService.get().isVisibilityAllowlisted(
+                    ((PackageSetting) setting).getPackageName());
+        }
+        if (setting instanceof SharedUserSetting) {
+            for (PackageStateInternal ps : ((SharedUserSetting) setting).getPackageStates()) {
+                if (AxSandboxService.get().isVisibilityAllowlisted(ps.getPackageName())) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * @param byName whether the caller asked for this package by name, as opposed to listing
+     *               packages or resolving an implicit intent
+     */
+    private boolean shouldHideFromCaller(int callingUid, String targetPackage, int targetUserId,
+            boolean byName) {
         if (!isSystemReady()) return false;
 
         if (targetPackage == null) return false;
@@ -537,33 +609,9 @@ public class ComputerEngine implements Computer {
 
         if (PACKAGES_SHOULD_NOT_HIDE.contains(targetPackage)) return false;
 
-        if (Process.isIsolated(callingUid) || Process.isSdkSandboxUid(callingUid)) {
-            return false;
-        }
-
-        if (callingUid == Process.SYSTEM_UID || callingUid == Process.ROOT_UID) {
-            return false;
-        }
-
-        String callingPkg = null;
-        int callingPid = Binder.getCallingPid();
-        
-        final ActivityManagerInternal ami = getAmInternal();
-        if (ami != null) {
-            callingPkg = ami.getPackageNameByPid(callingPid);
-        }
-
-        if (callingPkg == null || TextUtils.isEmpty(callingPkg)) {
-            return false;
-        }
-
-        if (PACKAGES_SHOULD_NOT_HIDE.contains(callingPkg)) return false;
-
-        if (AxSandboxService.BLACKLISTED_PACKAGES.contains(callingPkg)) return false;
-
-        if (callingPkg.equals(targetPackage)) return false;
-
-        return true;
+        final int visibility = getHiddenAppVisibility(callingUid, targetPackage);
+        return visibility == HIDDEN_VISIBILITY_NONE
+                || (visibility == HIDDEN_VISIBILITY_BY_NAME && !byName);
     }
 
     private static final int SPOOF_INSTALL_DISABLED = 0;
@@ -572,25 +620,9 @@ public class ComputerEngine implements Computer {
     private static final String VENDING_PACKAGE = "com.android.vending";
 
     private int shouldSpoofInstallSource(int callingUid, String targetPackage, int targetUserId) {
-        if (!isSystemReady() || targetPackage == null) {
-            return SPOOF_INSTALL_DISABLED;
-        }
-        if (!AxSandboxService.get().isPackageHidden(targetPackage, targetUserId)) {
-            return SPOOF_INSTALL_DISABLED;
-        }
-        if (callingUid == Process.SYSTEM_UID || callingUid == Process.ROOT_UID) {
-            return SPOOF_INSTALL_DISABLED;
-        }
-        if (Process.isIsolated(callingUid) || Process.isSdkSandboxUid(callingUid)) {
-            return SPOOF_INSTALL_DISABLED;
-        }
-
-        String callingPkg = null;
-        final ActivityManagerInternal ami = getAmInternal();
-        if (ami != null) {
-            callingPkg = ami.getPackageNameByPid(Binder.getCallingPid());
-        }
-        if (callingPkg == null || AxSandboxService.BLACKLISTED_PACKAGES.contains(callingPkg) || callingPkg.equals(targetPackage)) {
+        if (!isSystemReady() || targetPackage == null
+                || !AxSandboxService.get().isPackageHidden(targetPackage, targetUserId)
+                || getHiddenAppVisibility(callingUid, targetPackage) == HIDDEN_VISIBILITY_FULL) {
             return SPOOF_INSTALL_DISABLED;
         }
 
@@ -601,6 +633,10 @@ public class ComputerEngine implements Computer {
         return SPOOF_INSTALL_USER;
     }
 
+    /**
+     * Isolated ("detached") apps are invisible to the Play Store, so it does not update or
+     * replace them, and to user apps that aren't on the visibility allowlist, such as microG.
+     */
     private final boolean isAppDetached(String packageName, int userId) {
         if (!isSystemReady()) return false;
 
@@ -612,39 +648,15 @@ public class ComputerEngine implements Computer {
             return false;
         }
 
-        final int callingUid = Binder.getCallingUid();
+        final int callingUid = resolveSandboxCallingUid(Binder.getCallingUid());
 
-        String callingPackage = null;
-        int callingPid = Binder.getCallingPid();
-        final ActivityManagerInternal ami = getAmInternal();
-        if (ami != null) {
-            callingPackage = ami.getPackageNameByPid(callingPid);
-        }
+        if (isSamePackageUid(callingUid, packageName)) return false;
 
-        if (callingPackage == null || TextUtils.isEmpty(callingPackage)) {
-            return false;
-        }
+        if (isSamePackageUid(callingUid, VENDING_PACKAGE)) return true;
 
-        boolean isFinsky = callingPackage.contains("com.android.vending");
+        if (isCallerVisibilityAllowlisted(UserHandle.getAppId(callingUid))) return false;
 
-        if (isFinsky) return true;
-
-        if (packageName == null || TextUtils.isEmpty(packageName)) {
-            return false;
-        }
-
-        if (callingPackage.contains(packageName)) return false;
-
-        if (packageName.contains("youtube")
-            || packageName.contains("microg")
-            || packageName.contains("revanced")
-            || packageName.contains("gms")) {
-            return false;
-        }
-
-        return !isCallerSystem(callingUid)
-            && !Process.isIsolated(callingUid)
-            && !Process.isSdkSandboxUid(callingUid);
+        return !isCallerSystem(callingUid);
     }
 
     private final boolean isCallerSystem(int callingUid) {
@@ -1172,7 +1184,7 @@ public class ComputerEngine implements Computer {
     public final ApplicationInfo getApplicationInfo(String packageName,
             @PackageManager.ApplicationInfoFlagsBits long flags, int userId) {
         if (isAppDetached(packageName, userId)) return null;
-        if (shouldHideFromCaller(Binder.getCallingUid(), packageName, userId)) return null;
+        if (shouldHideFromCaller(Binder.getCallingUid(), packageName, userId, true)) return null;
         return getApplicationInfoInternal(packageName, flags, Binder.getCallingUid(), userId);
     }
 
@@ -1187,7 +1199,7 @@ public class ComputerEngine implements Computer {
             int filterCallingUid, int userId) {
         if (!mUserManager.exists(userId)) return null;
         if (isAppDetached(packageName, userId)) return null;
-        if (shouldHideFromCaller(filterCallingUid, packageName, userId)) return null;
+        if (shouldHideFromCaller(filterCallingUid, packageName, userId, true)) return null;
         flags = updateFlagsForApplication(flags, userId);
 
         if (!isRecentsAccessingChildProfiles(Binder.getCallingUid(), userId)) {
@@ -1431,7 +1443,8 @@ public class ComputerEngine implements Computer {
         for (int i = resolveInfos.size() - 1; i >= 0; i--) {
             final ResolveInfo info = resolveInfos.get(i);
             if (info.activityInfo != null
-                    && shouldHideFromCaller(filterCallingUid, info.activityInfo.packageName, userId)) {
+                    && shouldHideFromCaller(filterCallingUid, info.activityInfo.packageName, userId,
+                            intent.getComponent() != null || intent.getPackage() != null)) {
                 resolveInfos.remove(i);
                 continue;
             }
@@ -1869,7 +1882,7 @@ public class ComputerEngine implements Computer {
     public final PackageInfo getPackageInfo(String packageName,
             @PackageManager.PackageInfoFlagsBits long flags, int userId) {
         if (isAppDetached(packageName, userId)) return null;
-        if (shouldHideFromCaller(Binder.getCallingUid(), packageName, userId)) return null;
+        if (shouldHideFromCaller(Binder.getCallingUid(), packageName, userId, true)) return null;
         return getPackageInfoInternal(packageName, PackageManager.VERSION_CODE_HIGHEST,
                 flags, Binder.getCallingUid(), userId);
     }
@@ -1883,7 +1896,7 @@ public class ComputerEngine implements Computer {
     public final PackageInfo getPackageInfoInternal(String packageName, long versionCode,
             long flags, int filterCallingUid, int userId) {
         if (!mUserManager.exists(userId)) return null;
-        if (shouldHideFromCaller(filterCallingUid, packageName, userId)) return null;
+        if (shouldHideFromCaller(filterCallingUid, packageName, userId, true)) return null;
         flags = updateFlagsForPackage(flags, userId);
         enforceCrossUserPermission(Binder.getCallingUid(), userId,
                 false /* requireFullPermission */, false /* checkShell */, "get package info");
@@ -4934,7 +4947,7 @@ public class ComputerEngine implements Computer {
     private void addPackageHoldingPermissions(ArrayList<PackageInfo> list, PackageStateInternal ps,
             String[] permissions, boolean[] tmp, @PackageManager.PackageInfoFlagsBits long flags,
             int userId) {
-        if (shouldHideFromCaller(Binder.getCallingUid(), ps.getPackageName(), userId)) return;
+        if (shouldHideFromCaller(Binder.getCallingUid(), ps.getPackageName(), userId, false)) return;
         int numMatch = 0;
         for (int i=0; i<permissions.length; i++) {
             final String permission = permissions[i];
@@ -5022,7 +5035,7 @@ public class ComputerEngine implements Computer {
                     if (shouldFilterApplication(ps, callingUid, userId)) {
                         continue;
                     }
-                    if (shouldHideFromCaller(callingUid, ps.getPackageName(), userId)) {
+                    if (shouldHideFromCaller(callingUid, ps.getPackageName(), userId, false)) {
                         continue;
                     }
                     ai = PackageInfoUtils.generateApplicationInfo(ps.getPkg(), effectiveFlags,
@@ -5056,7 +5069,7 @@ public class ComputerEngine implements Computer {
                 if (shouldFilterApplication(packageState, callingUid, userId)) {
                     continue;
                 }
-                if (shouldHideFromCaller(callingUid, packageState.getPackageName(), userId)) {
+                if (shouldHideFromCaller(callingUid, packageState.getPackageName(), userId, false)) {
                     continue;
                 }
                 ApplicationInfo ai = PackageInfoUtils.generateApplicationInfo(pkg, flags,

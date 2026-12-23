@@ -31,7 +31,6 @@ import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ObjectAnimator;
 import android.animation.ValueAnimator.AnimatorUpdateListener;
-import android.app.AxSandboxManager;
 import android.app.Notification;
 import android.content.Context;
 import android.content.res.Configuration;
@@ -463,17 +462,13 @@ public class ExpandableNotificationRow extends ActivatableNotificationView
     private boolean isNotificationAppLocked() {
         StatusBarNotification sbn = getAppLockSbn();
         if (sbn == null) return false;
-        if (!sbn.getNotification().extras
-                .getBoolean(AxSandboxManager.EXTRA_NOTIFICATION_APP_LOCKED, false)) {
-            return false;
-        }
-        return mAppLockerHelper.needsAuth(sbn.getPackageName(), sbn.getUserId());
+        return mAppLockerHelper.needsNotificationAuth(sbn.getPackageName(), sbn.getUserId());
     }
 
     private boolean doesNotificationNeedAuth() {
         StatusBarNotification sbn = getAppLockSbn();
         if (sbn == null) return false;
-        return mAppLockerHelper.needsAuth(sbn.getPackageName(), sbn.getUserId());
+        return mAppLockerHelper.needsNotificationAuth(sbn.getPackageName(), sbn.getUserId());
     }
 
     private void promptAppUnlock() {
