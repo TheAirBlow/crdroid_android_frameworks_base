@@ -87,6 +87,12 @@ public final class UsageEvents implements Parcelable {
     public static final int HIDE_LOCUS_EVENTS = 0x00000008;
 
     /**
+     * Flag: indicates to leave out events of apps hidden by Sandbox when querying usage events.
+     * @hide
+     */
+    public static final int HIDE_SANDBOX_HIDDEN_APPS = 0x00000010;
+
+    /**
      * An event representing a state change for a component.
      */
     public static final class Event {

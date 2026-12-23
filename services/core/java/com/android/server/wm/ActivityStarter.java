@@ -866,15 +866,18 @@ class ActivityStarter {
                         String targetPkg = mRequest.intent.getComponent().getPackageName();
                         String callerPkg = mRequest.callingPackage;
                         int targetUserId = mRequest.userId;
+                        // Hidden apps can't be started by user apps; system apps such as
+                        // browsers, and apps on the visibility allowlist, still can, e.g. for
+                        // sign-in redirects.
                         if (targetPkg != null
                                 && AxSandboxService.get().isPackageHidden(targetPkg, targetUserId)
-                                && !AxSandboxService.BLACKLISTED_PACKAGES.contains(callerPkg)
-                                && !targetPkg.equals(callerPkg)) {
-                            int callerUid = mRequest.callingUid;
-                            if (callerUid != android.os.Process.SYSTEM_UID
-                                    && callerUid != android.os.Process.ROOT_UID) {
-                                return ActivityManager.START_CLASS_NOT_FOUND;
-                            }
+                                && !targetPkg.equals(callerPkg)
+                                && (callerPkg == null
+                                        || !AxSandboxService.BLACKLISTED_PACKAGES.contains(callerPkg))
+                                && !AxSandboxService.isSystemImageCaller(mRequest.callingUid)
+                                && !AxSandboxService.get().isFullVisibilityCaller(
+                                        mRequest.callingUid, mRequest.callingPid)) {
+                            return ActivityManager.START_CLASS_NOT_FOUND;
                         }
                     }
 

@@ -4447,6 +4447,7 @@ public class NotificationManagerService extends SystemService {
 
             userId = ActivityManager.handleIncomingUser(Binder.getCallingPid(),
                     Binder.getCallingUid(), userId, true, false, "cancelAllNotifications", pkg);
+            AxSandboxService.get().clearHiddenNotificationsForPackage(pkg, userId);
 
             // Don't allow the app to cancel active FGS or UIJ notifications
             if (lifetimeExtensionRefactor()) {
@@ -8687,18 +8688,8 @@ public class NotificationManagerService extends SystemService {
                     SmallHash.hash(Objects.hashCode(tag) ^ id));
         }
 
-        if (AxSandboxService.get().isPackageHidden(pkg, userId)) {
-            try {
-                String key = pkg + "|" + (tag != null ? tag : "") + "|" + id;
-                AxSandboxService.get().onHiddenNotificationRemoved(key);
-                if (DBG) {
-                    Slog.d(TAG, "Removed hidden app notification: " + key);
-                }
-                return;
-            } catch (Exception e) {
-                Slog.w(TAG, "Failed to remove hidden app notification: " + pkg, e);
-            }
-        }
+        // Also cancel normally: notifications posted before the app was hidden stay in the shade.
+        AxSandboxService.get().onHiddenNotificationRemoved(hiddenNotificationKey(pkg, tag, id, userId));
 
         cancelNotification(uid, callingPid, pkg, tag, id, 0,
                 mustNotHaveFlags, false, userId, REASON_APP_CANCEL, null);
@@ -8708,6 +8699,10 @@ public class NotificationManagerService extends SystemService {
         synchronized (mNotificationLock) {
             return findNotificationLocked(pkg, tag, notificationId, userId) != null;
         }
+    }
+
+    private static String hiddenNotificationKey(String pkg, String tag, int id, int userId) {
+        return pkg + "|" + (tag != null ? tag : "") + "|" + id + "|" + userId;
     }
 
     void enqueueNotificationInternal(final String pkg, final String opPkg, final int callingUid,
@@ -8790,27 +8785,6 @@ public class NotificationManagerService extends SystemService {
                 callingUid, incomingUserId, true, false, "enqueueNotification", pkg);
         final UserHandle user = UserHandle.of(userId);
 
-        final boolean isHiddenApp = AxSandboxService.get().isPackageHidden(pkg, userId);
-        if (isHiddenApp) {
-            try {
-                String key = pkg + "|" + (tag != null ? tag : "") + "|" + id;
-                Icon appIcon = notification.getSmallIcon();
-                CharSequence title = notification.extras.getCharSequence(Notification.EXTRA_TITLE);
-                CharSequence text = notification.extras.getCharSequence(Notification.EXTRA_TEXT);
-                PendingIntent contentIntent = notification.contentIntent;
-                long postTime = System.currentTimeMillis();
-
-                HiddenNotificationInfo info = new HiddenNotificationInfo(
-                        key, pkg, appIcon, title, text, contentIntent, postTime, userId);
-
-                AxSandboxService.get().onHiddenNotificationPosted(info);
-                Slog.d(TAG, "Redirected notification from hidden app: " + pkg);
-                return true;
-            } catch (Exception e) {
-                Slog.w(TAG, "Failed to redirect hidden app notification: " + pkg, e);
-            }
-        }
-
         // Can throw a SecurityException if the calling uid doesn't have permission to post
         // as "pkg"
         int notificationUid = INVALID_UID;
@@ -8824,6 +8798,22 @@ public class NotificationManagerService extends SystemService {
         if (notificationUid == INVALID_UID) {
             throw new SecurityException("Caller " + opPkg + ":" + callingUid
                     + " trying to post for invalid pkg " + pkg + " in user " + incomingUserId);
+        }
+
+        // Checked after the caller is verified, so apps can't post into another app's inbox.
+        if (AxSandboxService.get().shouldRedirectNotifications(pkg, userId)) {
+            try {
+                HiddenNotificationInfo info = AxSandboxService.buildHiddenNotificationInfo(
+                        hiddenNotificationKey(pkg, tag, id, userId), pkg, notification, userId);
+                // Null for notifications the inbox skips, like group summaries.
+                if (info != null) {
+                    AxSandboxService.get().onHiddenNotificationPosted(info);
+                }
+                Slog.d(TAG, "Redirected notification from hidden app: " + pkg);
+                return true;
+            } catch (Exception e) {
+                Slog.w(TAG, "Failed to redirect hidden app notification: " + pkg, e);
+            }
         }
 
         IBinder allowlistToken = notification.getAllowlistToken();
@@ -8915,7 +8905,7 @@ public class NotificationManagerService extends SystemService {
         fixNotificationWithChannel(notification, channel, notificationUid, pkg);
 
         final NotificationRecord r = new NotificationRecord(getContext(), n, channel);
-        if (AxSandboxService.get().hasAppLock(pkg, userId)) {
+        if (AxSandboxService.get().isNotificationLocked(pkg, userId)) {
             notification.extras.putBoolean(AxSandboxManager.EXTRA_NOTIFICATION_APP_LOCKED, true);
         } else {
             notification.extras.remove(AxSandboxManager.EXTRA_NOTIFICATION_APP_LOCKED);

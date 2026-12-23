@@ -126,6 +126,7 @@ import com.android.modules.utils.TypedXmlSerializer;
 import com.android.server.LocalServices;
 import com.android.server.SystemService;
 import com.android.server.uri.UriGrantsManagerInternal;
+import com.android.server.wm.AxSandboxService;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -2754,9 +2755,14 @@ public class ShortcutService extends IShortcutService.Stub {
             throwIfUserLockedL(userId);
             final List<ShortcutManager.ShareShortcutInfo> shortcutInfoList = new ArrayList<>();
             final ShortcutUser user = getUserShortcutsLocked(userId);
-            user.forAllPackages(p -> shortcutInfoList.addAll(
-                    p.getMatchingShareTargets(filter, pkg,
-                            mUserManagerInternal.getProfileParentId(userId))));
+            user.forAllPackages(p -> {
+                // The share sheet is a list, so hidden apps stay out of its direct share row.
+                if (AxSandboxService.get().isPackageHidden(p.getPackageName(), userId)) {
+                    return;
+                }
+                shortcutInfoList.addAll(p.getMatchingShareTargets(filter, pkg,
+                        mUserManagerInternal.getProfileParentId(userId)));
+            });
             return new ParceledListSlice<>(shortcutInfoList);
         }
     }
@@ -2771,6 +2777,9 @@ public class ShortcutService extends IShortcutService.Stub {
         synchronized (mServiceLock) {
             throwIfUserLockedL(userId);
 
+            if (AxSandboxService.get().isPackageHidden(packageToCheck, userId)) {
+                return false;
+            }
             return getPackageShortcutsLocked(packageToCheck, userId).hasShareTargets();
         }
     }

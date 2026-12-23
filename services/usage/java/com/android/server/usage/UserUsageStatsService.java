@@ -19,6 +19,7 @@ package com.android.server.usage;
 import static android.app.usage.UsageEvents.Event.DEVICE_SHUTDOWN;
 import static android.app.usage.UsageEvents.Event.DEVICE_STARTUP;
 import static android.app.usage.UsageEvents.HIDE_LOCUS_EVENTS;
+import static android.app.usage.UsageEvents.HIDE_SANDBOX_HIDDEN_APPS;
 import static android.app.usage.UsageEvents.HIDE_SHORTCUT_EVENTS;
 import static android.app.usage.UsageEvents.OBFUSCATE_INSTANT_APPS;
 import static android.app.usage.UsageEvents.OBFUSCATE_NOTIFICATION_EVENTS;
@@ -55,6 +56,7 @@ import com.android.internal.util.ArrayUtils;
 import com.android.internal.util.CollectionUtils;
 import com.android.internal.util.IndentingPrintWriter;
 import com.android.server.usage.UsageStatsDatabase.StatCombiner;
+import com.android.server.wm.AxSandboxService;
 
 import java.io.File;
 import java.io.IOException;
@@ -592,6 +594,11 @@ class UserUsageStatsService {
                             }
 
                             if (!isQueryForAllPackages && !pkgNameFilter.contains(event.mPackage)) {
+                                continue;
+                            }
+                            if ((flags & HIDE_SANDBOX_HIDDEN_APPS) == HIDE_SANDBOX_HIDDEN_APPS
+                                    && AxSandboxService.get().isPackageHidden(
+                                            event.mPackage, mUserId)) {
                                 continue;
                             }
 

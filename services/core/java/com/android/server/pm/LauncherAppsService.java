@@ -1009,7 +1009,7 @@ public class LauncherAppsService extends SystemService {
 
             String callingPackage = mActivityManagerInternal.getPackageNameByPid(Binder.getCallingPid());
             boolean isCallerSandboxApp = callingPackage != null
-                && callingPackage.contains(AxSandboxService.SANDBOX_PACKAGE);
+                && callingPackage.equals(AxSandboxService.SANDBOX_PACKAGE);
 
             List<String> hiddenPkgs = Collections.emptyList();
             List<String> launcherHiddenPkgs = Collections.emptyList();

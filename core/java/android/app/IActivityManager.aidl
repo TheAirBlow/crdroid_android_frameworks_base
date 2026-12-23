@@ -1081,6 +1081,14 @@ interface IActivityManager {
     void removeSandboxLockedApp(String packageName, int userId);
     void setSandboxPackageHidden(String packageName, boolean hidden, int userId);
     void setSandboxPackageHiddenFromLauncher(String packageName, boolean hidden, int userId);
+    boolean isSandboxNotificationShownWhileHidden(String packageName, int userId);
+    boolean isSandboxNotificationLocked(String packageName, int userId);
+    void setSandboxNotificationLocked(String packageName, boolean locked, int userId);
+    List<String> getSandboxNotificationLockedPackages(int userId);
+    List<String> getSandboxVisibilityAllowlist();
+    void setSandboxVisibilityAllowlist(in List<String> packageNames);
+    List<String> getSandboxDefaultVisibilityAllowlist();
+    void setSandboxNotificationShownWhileHidden(String packageName, boolean shown, int userId);
     List<String> getSandboxLockedPackages(int userId);
     List<String> getSandboxHiddenPackages(int userId);
     List<String> getSandboxHiddenFromLauncherPackages(int userId);

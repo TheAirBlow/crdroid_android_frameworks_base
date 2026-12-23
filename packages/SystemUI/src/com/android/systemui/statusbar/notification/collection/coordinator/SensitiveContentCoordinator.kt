@@ -16,7 +16,6 @@
 
 package com.android.systemui.statusbar.notification.collection.coordinator
 
-import android.app.AxSandboxManager
 import android.app.Notification
 import android.os.UserHandle
 import com.android.app.tracing.coroutines.launchTraced as launch
@@ -220,11 +219,7 @@ constructor(
                     sensitiveNotificationProtectionController.shouldProtectNotification(entry)
 
             val isAppLocked =
-                entry.sbn.notification.extras.getBoolean(
-                    AxSandboxManager.EXTRA_NOTIFICATION_APP_LOCKED,
-                    false,
-                ) &&
-                    axAppLockerHelper.needsAuth(entry.sbn.packageName, entry.sbn.user.identifier)
+                axAppLockerHelper.needsNotificationAuth(entry.sbn.packageName, entry.sbn.user.identifier)
             val needsRedaction =
                 isAppLocked || lockscreenUserManager.getRedactionType(entry) != REDACTION_TYPE_NONE
             val isSensitive = userPublic && needsRedaction

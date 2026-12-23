@@ -116,6 +116,7 @@ import com.android.server.SystemService;
 import com.android.server.pm.UserManagerInternal;
 import com.android.server.usage.AppStandbyInternal.AppIdleStateChangeListener;
 import com.android.server.utils.AlarmQueue;
+import com.android.server.wm.AxSandboxService;
 
 import libcore.util.EmptyArray;
 
@@ -2331,6 +2332,9 @@ public class UsageStatsService extends SystemService implements
                 if (hideShortcutInvocationEvents) flags |= UsageEvents.HIDE_SHORTCUT_EVENTS;
                 if (hideLocusIdEvents) flags |= UsageEvents.HIDE_LOCUS_EVENTS;
                 if (obfuscateNotificationEvents) flags |= UsageEvents.OBFUSCATE_NOTIFICATION_EVENTS;
+                if (!AxSandboxService.get().isFullVisibilityCaller(callingUid, callingPid)) {
+                    flags |= UsageEvents.HIDE_SANDBOX_HIDDEN_APPS;
+                }
 
                 return UsageStatsService.this.queryEventsWithQueryFilters(userId,
                         beginTime, endTime, flags, eventTypeFilter, pkgNameFilter);
@@ -2379,12 +2383,19 @@ public class UsageStatsService extends SystemService implements
             // Check the caller's userId for obfuscation decision, not the user being queried
             final boolean obfuscateInstantApps = shouldObfuscateInstantAppsForCaller(
                     callingUid, UserHandle.getCallingUserId());
+            final int callingPid = Binder.getCallingPid();
 
             final long token = Binder.clearCallingIdentity();
             try {
                 final List<UsageStats> results = UsageStatsService.this.queryUsageStats(
                         userId, bucketType, beginTime, endTime, obfuscateInstantApps);
                 if (results != null) {
+                    // Settings' recently opened apps and screen time come from here.
+                    final int queriedUserId = userId;
+                    if (!AxSandboxService.get().isFullVisibilityCaller(callingUid, callingPid)) {
+                        results.removeIf(stats -> AxSandboxService.get().isPackageHidden(
+                                stats.getPackageName(), queriedUserId));
+                    }
                     return new ParceledListSlice<>(results);
                 }
             } finally {
